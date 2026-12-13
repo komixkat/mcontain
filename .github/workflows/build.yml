@@ -185,12 +185,15 @@ jobs:
           fi
 
   report-failure:
-    needs: [ discover, build ]
+    needs: [ discover, build, release-auto, update-readme ]
     runs-on: ubuntu-latest
     if: |
       always() &&
       github.event_name == 'schedule' &&
-      (needs.discover.result == 'failure' || needs.build.result == 'failure')
+      (needs.discover.result == 'failure' ||
+       needs.build.result == 'failure' ||
+       needs.release-auto.result == 'failure' ||
+       needs.update-readme.result == 'failure')
     permissions:
       contents: read
       issues: write
@@ -211,13 +214,15 @@ jobs:
           fi
 
   report-success:
-    needs: [ discover, build ]
+    needs: [ discover, build, release-auto, update-readme ]
     runs-on: ubuntu-latest
     if: |
       always() &&
       github.event_name == 'schedule' &&
       needs.discover.result == 'success' &&
-      needs.build.result == 'success'
+      needs.build.result == 'success' &&
+      needs.release-auto.result == 'success' &&
+      needs.update-readme.result == 'success'
     permissions:
       contents: read
       issues: write
