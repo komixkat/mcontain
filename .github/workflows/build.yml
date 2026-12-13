@@ -65,10 +65,26 @@ jobs:
       - name: Build
         run: |
           chmod +x gradlew
+          set +e
           ./gradlew build -x test \
             -Pminecraft_version=${{ matrix.mc }} \
             -Pjava_release=${{ matrix.java_release }} \
-            -Pminecraft_range=${{ matrix.range }}
+            -Pminecraft_range=${{ matrix.range }} 2>&1 | tee /tmp/mcontain-build.log
+          status=${PIPESTATUS[0]}
+
+          if [ "$status" -ne 0 ] && grep -qE 'Failed to setup Minecraft|NumberFormatException' /tmp/mcontain-build.log; then
+            echo "Loom failed to set up Minecraft ${{ matrix.mc }}, trying a newer Loom"
+            chmod +x .github/scripts/upgrade-loom.sh
+            if .github/scripts/upgrade-loom.sh; then
+              ./gradlew build -x test \
+                -Pminecraft_version=${{ matrix.mc }} \
+                -Pjava_release=${{ matrix.java_release }} \
+                -Pminecraft_range=${{ matrix.range }} 2>&1 | tee /tmp/mcontain-build-retry.log
+              status=${PIPESTATUS[0]}
+            fi
+          fi
+
+          exit "$status"
       - name: Rename jar
         run: |
           set -euo pipefail

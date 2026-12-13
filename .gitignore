@@ -2,6 +2,7 @@
 build/
 out/
 run/
+__pycache__/
 *.jar
 !gradle/wrapper/*.jar
 .idea/
