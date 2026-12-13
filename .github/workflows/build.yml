@@ -8,9 +8,20 @@ on:
     branches: [ main ]
   schedule:
     - cron: '0 5 * * *'
+  workflow_dispatch:
+    inputs:
+      mc_version:
+        description: 'Build only this exact Minecraft version (blank = all)'
+        required: false
+        type: string
+
+concurrency:
+  group: mcontain-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   discover:
@@ -21,6 +32,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Discover Minecraft versions
         id: discover
+        env:
+          MC_VERSION: ${{ inputs.mc_version }}
         run: python3 .github/scripts/discover_versions.py > versions.json
       - name: Set build matrix
         id: set-matrix
@@ -46,7 +59,7 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 26
+          java-version: ${{ matrix.java_release }}
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
       - name: Build
@@ -70,10 +83,42 @@ jobs:
           path: out/${{ matrix.jar }}
           if-no-files-found: error
 
-  update-readme:
-    needs: discover
+  release-auto:
+    needs: [ build, discover ]
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+    if: |
+      (github.event_name == 'schedule') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mc_version == '')
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download jars
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+          pattern: mcontain-*
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          if gh release view v4 >/dev/null 2>&1; then
+            gh release upload v4 dist/*.jar --clobber
+          else
+            gh release create v4 dist/*.jar --generate-notes
+          fi
+
+  update-readme:
+    needs: [ discover, build, release-auto ]
+    runs-on: ubuntu-latest
+    if: |
+      always() &&
+      github.event_name != 'pull_request' &&
+      !startsWith(github.ref, 'refs/tags/') &&
+      (github.event_name != 'workflow_dispatch' || inputs.mc_version == '') &&
+      needs.build.result == 'success' &&
+      needs.release-auto.result == 'success'
     steps:
       - uses: actions/checkout@v4
       - name: Restore version list
@@ -81,8 +126,12 @@ jobs:
         with:
           name: versions
           path: .
+      - name: List published jars
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release view v4 --json assets --jq '.assets[].name' | sort > assets.txt
       - name: Regenerate README table
-        run: python3 .github/scripts/gen_readme.py versions.json
+        run: python3 .github/scripts/gen_readme.py versions.json assets.txt
       - name: Commit if changed
         run: |
           if ! git diff --quiet README.md; then
@@ -107,52 +156,64 @@ jobs:
           path: dist
           merge-multiple: true
           pattern: mcontain-*
-      - name: List jars
-        run: find dist -maxdepth 1 -type f -name '*.jar' -exec echo '{}' \; | sort
-      - name: Create release
+      - name: Create or update release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.jar --generate-notes
-
-  release-auto:
-    needs: [ build, discover ]
-    runs-on: ubuntu-latest
-    if: github.event_name == 'schedule'
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download jars
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-          pattern: mcontain-*
-      - name: List jars
-        run: find dist -maxdepth 1 -type f -name '*.jar' -exec echo '{}' \; | sort
-      - name: Get current release assets
-        id: current
         run: |
-          assets=$(gh release view v4 --json assets --jq '.assets[].name' 2>/dev/null || echo "")
-          echo "assets<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$assets" >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
-      - name: Check if release needs update
-        id: check
-        run: |
-          current_assets="${{ steps.current.outputs.assets }}"
-          new_assets=$(find dist -maxdepth 1 -type f -name '*.jar' -printf '%f\n' | sort)
-          if [ "$current_assets" = "$new_assets" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Release v4 is up to date"
+          set -euo pipefail
+          ls -la dist
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.jar --clobber
           else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Release v4 needs update"
-            echo "Current: $current_assets"
-            echo "New:     $new_assets"
+            gh release create "$GITHUB_REF_NAME" dist/*.jar --generate-notes
           fi
-      - name: Update v4 release
-        if: steps.check.outputs.changed == 'true'
+
+  report-failure:
+    needs: [ discover, build ]
+    runs-on: ubuntu-latest
+    if: |
+      always() &&
+      github.event_name == 'schedule' &&
+      (needs.discover.result == 'failure' || needs.build.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update failure issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh release delete v4 --yes 2>/dev/null || true
-          gh release create v4 dist/*.jar --generate-notes
+          set -euo pipefail
+          title="Scheduled mcontain build failure"
+          existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "$title in:title" --limit 1 --json number --jq '.[0].number // empty')
+          body="The scheduled mcontain build failed. Run: $RUN_URL"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+  report-success:
+    needs: [ discover, build ]
+    runs-on: ubuntu-latest
+    if: |
+      always() &&
+      github.event_name == 'schedule' &&
+      needs.discover.result == 'success' &&
+      needs.build.result == 'success'
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Close failure issue if open
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Scheduled mcontain build failure"
+          existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "$title in:title" --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" -R "$GITHUB_REPOSITORY" --comment "The scheduled build is passing again: $RUN_URL"
+          fi

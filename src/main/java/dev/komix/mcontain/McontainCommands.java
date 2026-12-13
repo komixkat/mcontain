@@ -8,6 +8,8 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.server.permissions.PermissionCheck;
+import net.minecraft.server.permissions.Permissions;
 
 import java.util.Locale;
 import java.util.Map;
@@ -26,7 +28,8 @@ public final class McontainCommands {
 		McontainMod.log("dispatcher found: " + dispatcher.getClass().getName());
 
 		LiteralArgumentBuilder<CommandSourceStack> root = LiteralArgumentBuilder.<CommandSourceStack>literal("mcontain")
-				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS));
+				.requires(Commands.hasPermission(
+						new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)));
 
 		LiteralArgumentBuilder<CommandSourceStack> gate = LiteralArgumentBuilder.<CommandSourceStack>literal("gate")
 				.executes(ctx -> gateSet(mod, ctx, 16))

@@ -7,9 +7,12 @@ needed to build it. Because these versions are non-obfuscated but have
 per-version bytecode differences, we ship one jar per EXACT release version.
 
 Used to auto-build for new Minecraft versions as Mojang publishes them.
+Set MC_VERSION to build a single release without changing the full list.
 """
 import json
+import os
 import re
+import sys
 import urllib.request
 
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
@@ -18,6 +21,9 @@ MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 # Pattern: ^YY.N.N or ^YY.N where YY=two-digit year, N=minor line number
 YEAR_LINE_PATTERN = re.compile(r'^(\d{2})\.(\d+)(?:\.(\d+))?$')
 
+# Fallback for version metadata that does not advertise a Java release.
+DEFAULT_JAVA_RELEASE = 25
+
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "mcontain-ci"})
@@ -25,8 +31,15 @@ def fetch(url):
         return json.load(resp)
 
 
-def java_for(version):
-    return 25
+def java_for(version, meta_url):
+    try:
+        meta = fetch(meta_url)
+        major = meta.get("javaVersion", {}).get("majorVersion")
+        if isinstance(major, int) and major > 0:
+            return major
+    except Exception as exc:
+        print(f"warning: could not read javaVersion for {version}: {exc}", file=sys.stderr)
+    return DEFAULT_JAVA_RELEASE
 
 
 def sort_key(version):
@@ -35,14 +48,16 @@ def sort_key(version):
 
 def main():
     manifest = fetch(MANIFEST)
-    releases = [v["id"] for v in manifest["versions"] if v["type"] == "release"]
+    releases = {v["id"]: v for v in manifest["versions"] if v["type"] == "release"}
 
     # Match any year-based line (YY.N or YY.N.N)
-    supported = []
-    for v in releases:
-        m = YEAR_LINE_PATTERN.match(v)
-        if m:
-            supported.append(v)
+    supported = [v for v in releases if YEAR_LINE_PATTERN.match(v)]
+
+    only = os.environ.get("MC_VERSION", "").strip()
+    if only:
+        if only not in supported:
+            raise SystemExit(f"MC_VERSION={only} is not a discovered release")
+        supported = [only]
 
     # One jar per exact release version
     versions = []
@@ -52,7 +67,7 @@ def main():
             "line": mc,  # exact version
             "range": mc,  # exact version for fabric.mod.json depends
             "jar": "mcontain-v4-" + mc + ".jar",
-            "java_release": java_for(mc),
+            "java_release": java_for(mc, releases[mc]["url"]),
         })
 
     print(json.dumps({"versions": versions}, indent=2))

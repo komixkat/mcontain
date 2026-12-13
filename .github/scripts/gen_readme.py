@@ -32,6 +32,13 @@ def main():
         data = json.load(fh)
     versions = data["versions"]
 
+    if len(sys.argv) > 2:
+        with open(sys.argv[2]) as fh:
+            assets = {line.strip() for line in fh if line.strip()}
+        versions = [v for v in versions if v["jar"] in assets]
+        if not versions:
+            raise SystemExit("no discovered jars are present in the release")
+
     with open("README.md") as fh:
         readme = fh.read()
 
