@@ -57,6 +57,7 @@ exact Minecraft version from the latest release and drop it into `mods/`.
 | `26.2` | 25 | [mcontain-v4-26.2](https://github.com/komixkat/mcontain/releases/latest/download/mcontain-v4-26.2.jar) |
 | `26.3` | 25 | [mcontain-v4-26.3](https://github.com/komixkat/mcontain/releases/latest/download/mcontain-v4-26.3.jar) |
 | `26.4` | 25 | [mcontain-v4-26.4](https://github.com/komixkat/mcontain/releases/latest/download/mcontain-v4-26.4.jar) |
+| `26.4.1` | 25 | [mcontain-v4-26.4.1](https://github.com/komixkat/mcontain/releases/latest/download/mcontain-v4-26.4.1.jar) |
 
 <!-- MC-TABLE:END -->
 
