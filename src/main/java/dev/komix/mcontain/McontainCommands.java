@@ -1,5 +1,14 @@
 package dev.komix.mcontain;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -9,15 +18,46 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.permissions.PermissionCheck;
-import net.minecraft.server.permissions.Permissions;
+import static net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER;
 
-import java.util.Locale;
-import java.util.Map;
+import me.lucko.fabric.api.permissions.v0.Permissions;
 
 public final class McontainCommands {
 
 	private McontainCommands() {
 	}
+
+	private static final Predicate<CommandSourceStack> GAMEMASTER = Commands.hasPermission(new PermissionCheck.Require(COMMANDS_GAMEMASTER));
+
+
+	// These are lists of Fabric Permissions API permission nodes that can be toggled to allow players to execute certain commands.
+	// If you ever add new commands, you will need to add their respective permission nodes to these lists or make new ones.
+
+	private static final List<Predicate<CommandSourceStack>> rootCommandPredicateChildren = generatePermissionPredicateList(new String[]{
+		"mcontain.gate",
+		"mcontain.jail",
+		"mcontain.unjail",
+		"mcontain.reload",
+		"mcontain.status"
+	});
+
+	private static final List<Predicate<CommandSourceStack>> gateCommandPredicateChildren = generatePermissionPredicateList(new String[]{
+		"mcontain.gate.disable",
+		"mcontain.gate.verify",
+		"mcontain.gate.unverify"
+	});
+
+	private static final List<Predicate<CommandSourceStack>> jailCommandPredicateChildren = generatePermissionPredicateList(new String[]{
+		"mcontain.jail.save",
+		"mcontain.jail.list",
+		"mcontain.jail.clear"
+	});
+
+	/*
+	 	For each new subcommand you will have to add a `.require(...)` with either `hasPermission(String permission)`
+		or `itselfOrChildren(String permission, List children)`, if it has more subcommands, inside, in order for
+		Permissions API permissions to work.
+	*/
 
 	public static void register(McontainMod mod, Object server) {
 		CommandDispatcher dispatcher = (CommandDispatcher) Compat.findDispatcher(server);
@@ -28,27 +68,33 @@ public final class McontainCommands {
 		McontainMod.log("dispatcher found: " + dispatcher.getClass().getName());
 
 		LiteralArgumentBuilder<CommandSourceStack> root = LiteralArgumentBuilder.<CommandSourceStack>literal("mcontain")
-				.requires(Commands.hasPermission(
-						new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)));
+				.requires(itselfOrChildren("mcontain", combineLists(rootCommandPredicateChildren, gateCommandPredicateChildren, jailCommandPredicateChildren)));
 
 		LiteralArgumentBuilder<CommandSourceStack> gate = LiteralArgumentBuilder.<CommandSourceStack>literal("gate")
+				.requires(itselfOrChildren("mcontain.gate", gateCommandPredicateChildren))
 				.executes(ctx -> gateSet(mod, ctx, 16))
 				.then(RequiredArgumentBuilder.<CommandSourceStack, Integer>argument("radius", IntegerArgumentType.integer(1, 128))
 						.executes(ctx -> gateSet(mod, ctx, IntegerArgumentType.getInteger(ctx, "radius"))));
 		gate.then(LiteralArgumentBuilder.<CommandSourceStack>literal("disable")
+				.requires(hasPermission("mcontain.gate.disable"))
 				.executes(ctx -> gateUnset(mod, ctx)));
 		gate.then(LiteralArgumentBuilder.<CommandSourceStack>literal("verify")
+				.requires(hasPermission("mcontain.gate.verify"))
 				.executes(ctx -> verify(mod, ctx, true, null))
 				.then(RequiredArgumentBuilder.<CommandSourceStack, String>argument("player", StringArgumentType.word())
 						.executes(ctx -> verify(mod, ctx, true, StringArgumentType.getString(ctx, "player")))));
 		gate.then(LiteralArgumentBuilder.<CommandSourceStack>literal("unverify")
+				.requires(hasPermission("mcontain.gate.unverify"))
 				.executes(ctx -> verify(mod, ctx, false, null))
 				.then(RequiredArgumentBuilder.<CommandSourceStack, String>argument("player", StringArgumentType.word())
 						.executes(ctx -> verify(mod, ctx, false, StringArgumentType.getString(ctx, "player")))));
 		root.then(gate);
 
-		LiteralArgumentBuilder<CommandSourceStack> jail = LiteralArgumentBuilder.<CommandSourceStack>literal("jail");
+		LiteralArgumentBuilder<CommandSourceStack> jail = LiteralArgumentBuilder.<CommandSourceStack>literal("jail")
+				.requires(itselfOrChildren("mcontain.jail", jailCommandPredicateChildren));
+
 		jail.then(LiteralArgumentBuilder.<CommandSourceStack>literal("save")
+				.requires(hasPermission("mcontain.jail.save"))
 				.then(RequiredArgumentBuilder.<CommandSourceStack, String>argument("name", StringArgumentType.word())
 						.executes(ctx -> jailSet(mod, ctx, mod.config.default_radius))
 						.then(RequiredArgumentBuilder.<CommandSourceStack, Integer>argument("radius", IntegerArgumentType.integer(1, 128))
@@ -59,21 +105,54 @@ public final class McontainCommands {
 						.then(RequiredArgumentBuilder.<CommandSourceStack, Integer>argument("minutes", IntegerArgumentType.integer(1, 525600))
 								.executes(ctx -> jail(mod, ctx, IntegerArgumentType.getInteger(ctx, "minutes"))))));
 		jail.then(LiteralArgumentBuilder.<CommandSourceStack>literal("list")
+				.requires(hasPermission("mcontain.jail.list"))
 				.executes(ctx -> jailList(mod, ctx)));
 		jail.then(LiteralArgumentBuilder.<CommandSourceStack>literal("clear")
+				.requires(hasPermission("mcontain.jail.clear"))
 				.executes(ctx -> jailClear(mod, ctx)));
 		root.then(jail);
 
 		root.then(LiteralArgumentBuilder.<CommandSourceStack>literal("unjail")
+				.requires(hasPermission("mcontain.unjail"))
 				.then(RequiredArgumentBuilder.<CommandSourceStack, String>argument("player", StringArgumentType.word())
 						.executes(ctx -> unjail(mod, ctx))));
 		root.then(LiteralArgumentBuilder.<CommandSourceStack>literal("reload")
+				.requires(hasPermission("mcontain.reload"))
 				.executes(ctx -> reload(mod, ctx)));
 		root.then(LiteralArgumentBuilder.<CommandSourceStack>literal("status")
+				.requires(hasPermission("mcontain.status"))
 				.executes(ctx -> status(mod, ctx)));
 
 		dispatcher.register(root);
 	}
+
+	// Helper functions for command registration :)
+
+	private static Predicate<CommandSourceStack> hasPermission(String permission) {
+		return source -> Permissions.check(
+					source,
+					permission,
+					GAMEMASTER.test(source)	// Fallback to vanilla permissions
+				);
+	}
+
+	private static List<Predicate<CommandSourceStack>> generatePermissionPredicateList (String[] nodes) {
+		return new ArrayList<String>(List.of (nodes))
+		.stream()
+		.map(s -> hasPermission(s))
+		.collect(Collectors.toList());
+	}
+
+	private static Predicate<CommandSourceStack> itselfOrChildren(String permission, List<Predicate<CommandSourceStack>> children) {
+		Predicate<CommandSourceStack> self = hasPermission(permission);
+		return self.or(source -> children.stream().anyMatch(s -> s.test(source)));
+	}
+
+	private static <T> List<T> combineLists(List<T> ... lists) {
+		return Stream.of(lists).flatMap(Collection::stream).collect(Collectors.toList());
+	}
+
+
 
 	private static int gateSet(McontainMod mod, CommandContext<CommandSourceStack> ctx, int radius) {
 		mod.config.gate.enabled = true;
