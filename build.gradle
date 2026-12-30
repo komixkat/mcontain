@@ -17,6 +17,7 @@ repositories {
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	include(implementation("me.lucko:fabric-permissions-api:${project.permissions_api_version}"))
 }
 
 processResources {
