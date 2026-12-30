@@ -18,9 +18,12 @@
   "mixins": [
     "mcontain.mixins.json"
   ],
+  "breaks": {
+    "luckperms": "<5.5.93"
+  },
   "depends": {
     "fabricloader": ">=0.16.0",
-    "fabric-permissions-api-v0": "*",
+    "fabric-permissions-api-v0": ">=0.7.1",
     "minecraft": "${minecraft_range}"
   }
 }
